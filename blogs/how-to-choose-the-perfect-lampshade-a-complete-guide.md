@@ -5,11 +5,12 @@ category: Lampshades
 excerpt: Discover how to choose the perfect lampshade by understanding sizes,
   shapes, materials, colours and styles. Explore practical tips to match
   lampshades with your lamp base and home interiors.
-featured_image: /media/blog/classyfloorlamps3.webp
-image_alt: Decorative floor lamp showcasing elegant lampshade design
+featured_image: /media/blog/028.png
+image_alt: Complete guide to choosing decorative lampshades for table lamps and
+  home lighting
 author: Indian Galleries
-date: 2026-11-17
-updated_date: 2026-11-17
+date: 2026-11-19
+updated_date: 2026-11-19
 published: true
 tags:
   - lampshade guide

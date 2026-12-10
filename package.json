@@ -7,10 +7,12 @@
     "build": "node scripts/build-blog.js",
     "test": "node --test scripts/tests/*.test.js"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "gray-matter": "^4.0.3",
     "markdown-it": "^14.1.0",
-    "sharp": "^0.33.5"
+    "sharp": "^0.35.5"
   }
 }
