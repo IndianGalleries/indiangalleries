@@ -9,7 +9,7 @@
  * Writes (all marked "generated:igb-blog", all git-ignored):
  *   blogs/index.html                  listing page
  *   blogs/<slug>/index.html           one page per published article
- *   blogs/assets/img/*                optimised copies of article images
+ *   blogs/assets/img/*                optimised (never cropped) copies of article images
  *   sitemap.xml                       static pages + published blog URLs only
  *
  * Refuses to overwrite any file that lacks the generated marker.
@@ -98,6 +98,7 @@ async function build({ root = ROOT, log = console.log } = {}) {
     need(clean(d.image_alt), 'image_alt is required');
     need(toISO(d.date), 'date is required (YYYY-MM-DD)');
     need(clean(parsed.content), 'body is empty');
+    need(d.gallery == null || d.gallery === '' || Array.isArray(d.gallery), 'gallery must be a list of images');
     published.push({ file, d, content: parsed.content });
   }
   const slugs = new Map();
@@ -114,8 +115,8 @@ async function build({ root = ROOT, log = console.log } = {}) {
       if (!entry.isDirectory() || entry.name === 'assets') continue;
       const idx = path.join(blogsDir, entry.name, 'index.html');
       if (fs.existsSync(idx) && fs.readFileSync(idx, 'utf8').includes(MARKER) && !slugs.has(entry.name)) {
-        fs.rmSync(idx);
-        try { fs.rmdirSync(path.join(blogsDir, entry.name)); } catch (_) {}
+        await images.removeFile(idx);
+        try { fs.rmdirSync(path.join(blogsDir, entry.name)); } catch (_) {} // non-empty folder = someone else's files; leave it
       }
     }
   }
@@ -143,6 +144,30 @@ async function build({ root = ROOT, log = console.log } = {}) {
     }
     Object.values(imgs).forEach((v) => v && track(v.url));
 
+    // Optional Product Gallery: [{ image, alt, caption }] (a plain list of paths is also accepted).
+    const gallery = [];
+    const rawGallery = Array.isArray(d.gallery) ? d.gallery : [];
+    for (const item of rawGallery) {
+      const entry = typeof item === 'string' ? { image: item } : item || {};
+      const ref = clean(entry.image);
+      if (!ref) continue; // empty row saved by the CMS
+      let g;
+      try {
+        g = await images.galleryImage({ root, ref, slug, outDir: imgDir, urlBase: imgUrl });
+      } catch (e) {
+        throw new Error(`Blog build failed:\n  - ${file}: gallery: ${e.message}`);
+      }
+      track(g.small.url);
+      track(g.large.url);
+      const n = gallery.length + 1;
+      let alt = clean(entry.alt);
+      if (!alt) {
+        alt = `${title} - product image ${n}`;
+        warnings.push(`${file}: gallery image ${n} has no alt text; a generic one was used (add a descriptive alt text in Pages CMS)`);
+      }
+      gallery.push({ small: g.small, large: g.large, alt, caption: clean(entry.caption) });
+    }
+
     const rendered = await renderMarkdown(content, {
       siteHost,
       autoLinks: cfg.autoLinks,
@@ -169,6 +194,7 @@ async function build({ root = ROOT, log = console.log } = {}) {
       url: `${cfg.blogPath}${slug}/`,
       canonical: `${cfg.siteUrl}${cfg.blogPath}${slug}/`,
       images: imgs,
+      gallery,
       ogImage: imgs.og.url.startsWith('http') ? imgs.og.url : cfg.siteUrl + imgs.og.url,
       ...rendered
     };
@@ -237,7 +263,9 @@ async function build({ root = ROOT, log = console.log } = {}) {
 
   // 6. Remove optimised images no longer referenced.
   if (fs.existsSync(imgDir)) {
-    for (const f of fs.readdirSync(imgDir)) if (!usedImages.has(f)) fs.rmSync(path.join(imgDir, f));
+    for (const f of fs.readdirSync(imgDir)) {
+      if (!usedImages.has(f)) await images.removeFile(path.join(imgDir, f));
+    }
   }
 
   // 7. Sitemap: static pages + published blog URLs only.

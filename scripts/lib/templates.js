@@ -17,6 +17,15 @@ function formatDate(iso) {
   });
 }
 const timeTag = (iso) => `<time datetime="${iso}">${formatDate(iso)}</time>`;
+/**
+ * Frame ratio for an image: its own width/height, limited to 4:5 (tall) .. 8:5 (wide)
+ * so extreme images don't produce extreme cards. Images are never cropped: inside the
+ * frame they use object-fit: contain, so an image outside the limits just gets ivory margins.
+ */
+const frameStyle = (img) => {
+  const ratio = img.width && img.height ? img.width / img.height : 1.5;
+  return `style="--igb-ar:${Math.min(1.6, Math.max(0.8, ratio)).toFixed(4)}"`;
+};
 const truncate = (s, n) => (s.length <= n ? s : s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…');
 
 const FONTS =
@@ -83,7 +92,7 @@ function categoryLink(cfg, category) {
 function card(cfg, a, { dup = false } = {}) {
   const search = [a.title, a.excerpt, a.category, ...a.tags].join(' ').toLowerCase();
   return `<article class="igb-card${dup ? ' igb-card--dup' : ''}" data-category="${esc(a.category)}" data-search="${esc(search)}"${dup ? ' data-igb-dup' : ''}>
-  <div class="igb-card__media"><img src="${a.images.card.url}" width="${a.images.card.width}" height="${a.images.card.height}" alt="${esc(a.imageAlt)}" loading="lazy" decoding="async"></div>
+  <div class="igb-card__media" ${frameStyle(a.images.card)}><img src="${a.images.card.url}" width="${a.images.card.width}" height="${a.images.card.height}" alt="${esc(a.imageAlt)}" loading="lazy" decoding="async"></div>
   <div class="igb-card__body">
     <p class="igb-meta"><span class="igb-meta__cat">${esc(a.category)}</span><span aria-hidden="true">·</span>${timeTag(a.date)}</p>
     <h3 class="igb-card__title"><a href="${a.url}">${esc(a.title)}</a></h3>
@@ -136,7 +145,7 @@ ${hero}
 <section class="igb-featured" data-igb-featured aria-labelledby="igb-featured-title">
   <div class="container">
     <article class="igb-featured__inner">
-      <a class="igb-featured__media" href="${featured.url}" tabindex="-1" aria-hidden="true"><img src="${featured.images.wide.url}" width="${featured.images.wide.width}" height="${featured.images.wide.height}" alt="" fetchpriority="high" decoding="async"></a>
+      <a class="igb-featured__media" href="${featured.url}" tabindex="-1" aria-hidden="true" ${frameStyle(featured.images.wide)}><img src="${featured.images.wide.url}" width="${featured.images.wide.width}" height="${featured.images.wide.height}" alt="" fetchpriority="high" decoding="async"></a>
       <div class="igb-featured__body">
         <p class="igb-meta"><span class="igb-meta__label">Featured</span><span aria-hidden="true">·</span><span class="igb-meta__cat">${esc(featured.category)}</span><span aria-hidden="true">·</span>${timeTag(featured.date)}</p>
         <h2 id="igb-featured-title" class="igb-featured__title"><a href="${featured.url}">${esc(featured.title)}</a></h2>
@@ -217,7 +226,7 @@ function articleJsonLd(cfg, a) {
       mainEntityOfPage: { '@type': 'WebPage', '@id': a.canonical },
       headline: truncate(a.title, 110),
       description: a.metaDescription,
-      image: [a.ogImage],
+      image: [a.ogImage, ...a.gallery.slice(0, 5).map((g) => cfg.siteUrl + g.large.url)],
       datePublished: a.date,
       dateModified: a.updated,
       author: isOrg ? { '@type': 'Organization', name: cfg.siteName, url: cfg.siteUrl + '/' } : { '@type': 'Person', name: a.author },
@@ -263,6 +272,26 @@ ${toc.map((t) => `      <li class="igb-toc__item igb-toc__item--l${t.level}"><a 
 </nav>`;
 }
 
+function galleryHtml(a) {
+  if (!a.gallery.length) return '';
+  return `<section class="igb-gallery" aria-labelledby="igb-gallery-title">
+  <div class="container">
+    <h2 id="igb-gallery-title" class="igb-section-title">Product gallery</h2>
+    <ul class="igb-gallery__grid" role="list">
+${a.gallery
+  .map(
+    (g) => `      <li class="igb-gallery__item">
+        <figure class="igb-gallery__figure">
+          <div class="igb-gallery__frame" ${frameStyle(g.large)}><img src="${g.large.url}" srcset="${g.small.url} ${g.small.width}w, ${g.large.url} ${g.large.width}w" sizes="(min-width: 992px) 30vw, (min-width: 576px) 45vw, 100vw" width="${g.large.width}" height="${g.large.height}" alt="${esc(g.alt)}" loading="lazy" decoding="async"></div>${g.caption ? `\n          <figcaption class="igb-gallery__caption">${esc(g.caption)}</figcaption>` : ''}
+        </figure>
+      </li>`
+  )
+  .join('\n')}
+    </ul>
+  </div>
+</section>`;
+}
+
 function articleMain(cfg, a, related, products) {
   const hero = a.images.hero;
   const heroSm = a.images['hero-sm'];
@@ -305,6 +334,7 @@ function articleMain(cfg, a, related, products) {
 ${a.html}
     </div>
   </div>
+${galleryHtml(a)}
 </article>
 ${
   products.length

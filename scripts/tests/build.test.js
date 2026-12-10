@@ -121,3 +121,123 @@ test('markdown: leading H1 dropped, other H1 demoted, ids unique, links normalis
   assert.match(r.html, /href="https:\/\/x\.org" target="_blank" rel="noopener noreferrer"/);
   assert.doesNotMatch(r.html, /indiangalleries\.net\/y" target/);
 });
+const solid = (w, h) => sharp({ create: { width: w, height: h, channels: 3, background: '#335' } }).png();
+const meta = (root, name) => sharp(path.join(root, 'blogs/assets/img', name)).metadata();
+const files = (root) => fs.readdirSync(path.join(root, 'blogs/assets/img'));
+
+test('square featured image keeps its full square on every variant; social image is 1200x630 with the whole picture inside', async () => {
+  const root = await makeSite([['sq.md', fm({ featured_image: '/media/blog/sq.png' }), BODY]]);
+  await solid(1080, 1080).toFile(path.join(root, 'media/blog/sq.png'));
+  await build({ root, log: quiet });
+  for (const v of ['card', 'wide', 'hero', 'hero-sm']) {
+    const m = await meta(root, `choosing-table-lamps-${v}-v2.webp`);
+    assert.equal(m.width, m.height, `${v} must stay square, got ${m.width}x${m.height}`);
+  }
+  const og = await meta(root, 'choosing-table-lamps-og-v2.jpg');
+  assert.deepEqual([og.width, og.height], [1200, 630]);
+  // whole image visible: centre is the image colour, the outer edge is the ivory canvas (nothing cut off)
+  const { data, info } = await sharp(path.join(root, 'blogs/assets/img/choosing-table-lamps-og-v2.jpg')).raw().toBuffer({ resolveWithObject: true });
+  const px = (x, y) => [...data.slice((y * info.width + x) * info.channels, (y * info.width + x) * info.channels + 3)];
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 12);
+  assert.ok(near(px(600, 315), [0x33, 0x33, 0x55]), 'centre should be the image');
+  assert.ok(near(px(20, 315), [0xf5, 0xf8, 0xff]), 'left edge should be the ivory canvas');
+  assert.ok(near(px(300, 5), [0xf5, 0xf8, 0xff]) || near(px(300, 5), [0x33, 0x33, 0x55]), 'sanity');
+  const html = read(root, 'blogs/index.html');
+  assert.ok(html.includes('style="--igb-ar:1.0000"'), 'card frame uses the image\'s own ratio');
+});
+
+test('tall and very wide images are not cropped; frames are limited to 4:5 .. 8:5', async () => {
+  const tall = await makeSite([['t.md', fm(), BODY]]); // a.png is 600x900 (2:3)
+  await build({ root: tall, log: quiet });
+  const m = await meta(tall, 'choosing-table-lamps-card-v2.webp');
+  assert.ok(Math.abs(m.width / m.height - 600 / 900) < 0.01, 'card keeps 2:3');
+  assert.ok(read(tall, 'blogs/index.html').includes('--igb-ar:0.8000'), 'frame limited to 4:5');
+
+  const wide = await makeSite([['w.md', fm({ featured_image: '/media/blog/w.png' }), BODY]]);
+  await solid(2000, 500).toFile(path.join(wide, 'media/blog/w.png'));
+  await build({ root: wide, log: quiet });
+  const w = await meta(wide, 'choosing-table-lamps-card-v2.webp');
+  assert.ok(Math.abs(w.width / w.height - 4) < 0.05, 'wide card keeps 4:1');
+  assert.ok(read(wide, 'blogs/index.html').includes('--igb-ar:1.6000'), 'frame limited to 8:5');
+});
+
+test('every image tag reserves its size (width/height) and CSS never uses object-fit: cover', async () => {
+  const root = await makeSite([['live.md', fm(), BODY]]);
+  await build({ root, log: quiet });
+  for (const f of ['blogs/index.html', 'blogs/choosing-table-lamps/index.html']) {
+    const imgs = [...read(root, f).matchAll(/<img [^>]*src="\/blogs\/assets\/img[^>]*>/g)].map((m) => m[0]);
+    assert.ok(imgs.length > 0);
+    for (const tag of imgs) assert.match(tag, /width="\d+" height="\d+"/, tag);
+  }
+  const css = fs.readFileSync(path.join(REAL, 'css/blog/blog.css'), 'utf8');
+  assert.ok(!/object-fit:\s*cover/.test(css), 'object-fit: cover would crop images');
+});
+
+/* ---------- optional product gallery ---------- */
+const GALLERY = `
+  - image: /media/blog/g1.png
+    alt: Gold star ornament with beaded edge
+    caption: Gold star ornament
+  - image: /media/blog/g2.png
+    alt: ""
+  - image:
+    alt: empty row saved by the CMS`;
+
+async function galleryRoot(extra = {}) {
+  const root = await makeSite([['live.md', fm({ gallery: GALLERY, ...extra }), BODY]]);
+  await solid(1500, 1000).toFile(path.join(root, 'media/blog/g1.png'));
+  await solid(800, 1200).toFile(path.join(root, 'media/blog/g2.png'));
+  return root;
+}
+
+test('gallery renders each image with its own alt text, optional caption, reserved size and lazy loading', async () => {
+  const root = await galleryRoot();
+  const r = await build({ root, log: quiet });
+  const html = read(root, 'blogs/choosing-table-lamps/index.html');
+  assert.equal((html.match(/<figure class="igb-gallery__figure">/g) || []).length, 2, 'empty CMS row is skipped');
+  assert.ok(html.includes('alt="Gold star ornament with beaded edge"'));
+  assert.ok(html.includes('<figcaption class="igb-gallery__caption">Gold star ornament</figcaption>'));
+  assert.equal((html.match(/igb-gallery__caption/g) || []).length, 1, 'caption only where provided');
+  assert.ok(html.includes('alt="Choosing Table Lamps - product image 2"'), 'generic alt only as a fallback');
+  assert.ok(r.warnings.some((w) => /gallery image 2 has no alt text/.test(w)));
+  const tags = [...html.matchAll(/<img [^>]*igb-gallery[^>]*>|<img [^>]*-gallery-[^>]*>/g)].map((m) => m[0]);
+  assert.equal(tags.length, 2);
+  for (const t of tags) {
+    assert.match(t, /width="\d+" height="\d+"/);
+    assert.match(t, /loading="lazy"/);
+    assert.match(t, /srcset=/);
+  }
+  assert.match(html, /--igb-ar:1\.50\d\d/, '3:2 image keeps its ratio');
+  // proportions preserved in the files
+  const big = files(root).find((f) => /gallery-.*-1100-v2/.test(f) && f);
+  assert.ok(files(root).some((f) => /gallery-.*-640-v2\.webp$/.test(f)));
+  const sizes = await Promise.all(files(root).filter((f) => /gallery-.*-1100-v2\.webp$/.test(f)).map((f) => meta(root, f)));
+  assert.deepEqual(sizes.map((m) => +(m.width / m.height).toFixed(2)).sort(), [0.67, 1.5]);
+  assert.ok(big);
+  // JSON-LD lists the gallery images too
+  const ld = [...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+  assert.equal(ld.find((o) => o['@type'] === 'BlogPosting').image.length, 3);
+});
+
+test('articles without a gallery are unchanged and show no gallery section', async () => {
+  const root = await makeSite([['live.md', fm(), BODY]]);
+  await build({ root, log: quiet });
+  const html = read(root, 'blogs/choosing-table-lamps/index.html');
+  assert.ok(!html.includes('igb-gallery'));
+  assert.ok(!files(root).some((f) => f.includes('gallery')));
+});
+
+test('a plain list of image paths is also accepted as a gallery', async () => {
+  const root = await makeSite([['live.md', fm({ gallery: '\n  - /media/blog/a.png' }), BODY]]);
+  await build({ root, log: quiet });
+  assert.equal((read(root, 'blogs/choosing-table-lamps/index.html').match(/igb-gallery__figure/g) || []).length, 1);
+});
+
+test('gallery problems fail the build clearly', async () => {
+  const missing = await makeSite([['a.md', fm({ gallery: '\n  - image: /media/blog/nope.png\n    alt: x' }), BODY]]);
+  await assert.rejects(build({ root: missing, log: quiet }), /gallery: Image not found/);
+  const remote = await makeSite([['a.md', fm({ gallery: '\n  - image: https://example.org/x.jpg\n    alt: x' }), BODY]]);
+  await assert.rejects(build({ root: remote, log: quiet }), /uploaded to the media library/);
+  const notList = await makeSite([['a.md', fm({ gallery: 'just text' }), BODY]]);
+  await assert.rejects(build({ root: notList, log: quiet }), /gallery must be a list/);
+});
